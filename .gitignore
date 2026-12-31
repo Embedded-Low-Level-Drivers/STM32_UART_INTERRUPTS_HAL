@@ -1,0 +1,34 @@
+# Build output directories
+Debug/
+Release/
+build/
+
+# Compiled binaries and object files
+*.o
+*.d
+*.a
+*.elf
+*.bin
+*.hex
+*.srec
+*.map
+*.lst
+*.su
+*.cyclo
+*.crl
+
+# STM32CubeIDE / Eclipse local workspace files
+.metadata/
+.settings/
+*.launch
+*.jlink
+*.jflash
+*.log
+
+# Editor backups & OS junk
+*.bak
+*.tmp
+*.swp
+*~
+.DS_Store
+Thumbs.db
