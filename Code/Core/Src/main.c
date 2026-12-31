@@ -91,6 +91,7 @@ int main(void)
   /* USER CODE BEGIN 2 */
 
   uart_2_init();
+  trigger_uart_rx(&huart2, 1);
   trigger_uart_tx(&huart2, (uint8_t *)"HELLO FROM STM32", 16, 100);
 
   HAL_TIM_Base_Start_IT(&htim2);
@@ -104,6 +105,19 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+
+	  /* Application code only for testing usart.c */
+	  handle_uart_tx();
+
+	  if(get_uart_tx_state(&huart2) == UART_TX_CMPLT_STATE)
+	  {
+		  set_uart_tx_State(&huart2, UART_TX_IDLE_STATE);
+	  }
+	  if(get_uart_tx_state(&huart2) == UART_TX_ERROR_STATE)
+	  {
+		  set_uart_tx_State(&huart2, UART_TX_IDLE_STATE);
+	  }
+
   }
   /* USER CODE END 3 */
 }
@@ -163,12 +177,16 @@ void SystemClock_Config(void)
 
 /* USER CODE BEGIN 4 */
 
-void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+void uart_data_rx_from_isr(uint8_t data)
 {
-  if (htim->Instance == TIM2)
-  {
-	  uart_tx_timeout_check();
-  }
+	if(data == 'Y')
+	{
+		HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, GPIO_PIN_SET);
+	}
+	else if(data == 'N')
+	{
+		HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, GPIO_PIN_RESET);
+	}
 }
 
 /* USER CODE END 4 */

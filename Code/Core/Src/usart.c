@@ -29,7 +29,9 @@
 static s_uart_error_cnts uart_error_cnts[MAX_UART_SUPPORTED];
 static volatile e_uart_tx_state uart_tx_state[MAX_UART_SUPPORTED] = {UART_TX_IDLE_STATE};
 static volatile bool is_uart_tx_completed[MAX_UART_SUPPORTED] = {0};
+static volatile uint8_t rx_byte[MAX_UART_SUPPORTED] = {0};
 static uint16_t tx_timeout_ms_cntr[MAX_UART_SUPPORTED] = {0};
+static uint32_t error_code[MAX_UART_SUPPORTED] = {0};
 
 static void prepare_uart_2_init(void);
 static e_uart_init_status uart_init_using_interrupts(UART_HandleTypeDef *huart);
@@ -37,6 +39,7 @@ static uint8_t get_uart_no(UART_HandleTypeDef *huart);
 static UART_HandleTypeDef* get_huart(uint8_t uart_no);
 static void handle_uart_init_error(UART_HandleTypeDef *huart);
 static void handle_uart_tx_error(UART_HandleTypeDef *huart);
+static void handle_uart_rx_error(UART_HandleTypeDef *huart);
 
 /* USER CODE END 0 */
 
@@ -150,6 +153,25 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
 	}
 }
 
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+	uint8_t uart_no = 0;
+
+	if(huart != NULL)
+	{
+		uart_no = get_uart_no(huart);
+
+		if(uart_no < MAX_UART_SUPPORTED)
+		{
+			if(huart == &huart2)
+			{
+				uart_data_rx_from_isr(rx_byte[uart_no]);
+				trigger_uart_rx(&huart2, 1);
+			}
+		}
+	}
+}
+
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
 	uint8_t uart_no = 0;
@@ -162,12 +184,29 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 		{
 			if(huart == &huart2)
 			{
-				/* Todo read which error occured and take action accordingly */
+				error_code[uart_no] = HAL_UART_GetError(&huart2);
 
-	//			if(uart_tx_state[uart_no] != UART_TX_IDLE_STATE)
-	//			{
-	//				uart_tx_state[uart_no] = UART_TX_IDLE_STATE;
-	//			}
+				if(error_code[uart_no] != HAL_UART_ERROR_NONE)
+				{
+					if(error_code[uart_no] == HAL_UART_ERROR_PE)
+					{
+						__HAL_UART_CLEAR_PEFLAG(&huart2);
+					}
+					if(error_code[uart_no] == HAL_UART_ERROR_FE)
+					{
+						__HAL_UART_CLEAR_FEFLAG(&huart2);
+					}
+					if(error_code[uart_no] == HAL_UART_ERROR_NE)
+					{
+						__HAL_UART_CLEAR_NEFLAG(&huart2);
+					}
+					if(error_code[uart_no] == HAL_UART_ERROR_ORE)
+					{
+						__HAL_UART_CLEAR_OREFLAG(&huart2);
+					}
+
+					trigger_uart_rx(&huart2, 1);
+				}
 			}
 		}
 	}
@@ -228,7 +267,7 @@ static e_uart_init_status uart_init_using_interrupts(UART_HandleTypeDef *huart)
 	return init_status;
 }
 
-e_uart_tx_state trigger_uart_tx(UART_HandleTypeDef *huart, const uint8_t *pData, uint16_t Size, uint16_t timeout)
+e_uart_tx_state trigger_uart_tx(UART_HandleTypeDef *huart, uint8_t *pData, uint16_t Size, uint16_t timeout)
 {
 	HAL_StatusTypeDef uart_tx_status = HAL_ERROR;
 	uint8_t uart_no =0;
@@ -261,6 +300,34 @@ e_uart_tx_state trigger_uart_tx(UART_HandleTypeDef *huart, const uint8_t *pData,
 	}
 
 	return uart_tx_state[uart_no];
+}
+
+e_uart_rx_status trigger_uart_rx(UART_HandleTypeDef *huart, uint16_t Size)
+{
+	e_uart_rx_status rx_status = UART_RX_ERROR;
+	HAL_StatusTypeDef rx_status_hal = HAL_ERROR;
+	uint8_t uart_no = 0;
+
+	if((huart!= NULL) && (Size != 0))
+	{
+		uart_no = get_uart_no(huart);
+
+		if(uart_no < MAX_UART_SUPPORTED)
+		{
+			rx_status_hal = HAL_UART_Receive_IT(huart, (uint8_t *)&(rx_byte[uart_no]), Size);
+
+			if(rx_status_hal == HAL_OK)
+			{
+				rx_status = UART_RX_SUCCESS;
+			}
+			else
+			{
+				handle_uart_rx_error(huart);
+			}
+		}
+	}
+
+	return rx_status;
 }
 
 void handle_uart_tx(void)
@@ -343,6 +410,33 @@ static void handle_uart_tx_error(UART_HandleTypeDef *huart)
 
 			/* Abort/ Discard transmission */
 			HAL_UART_AbortTransmit_IT(huart);
+
+			/* De-init and re-init again */
+			HAL_UART_DeInit(huart);
+
+			HAL_UART_Init(huart);
+
+		}
+	}
+}
+
+static void handle_uart_rx_error(UART_HandleTypeDef *huart)
+{
+	uint8_t uart_no = 0;
+
+	if(huart != NULL)
+	{
+		uart_no = get_uart_no(huart);
+
+		if(uart_no < MAX_UART_SUPPORTED)
+		{
+			if( uart_error_cnts[uart_no].rx_error_cnt < MAX_ERROR_CNT)
+			{
+				uart_error_cnts[uart_no].rx_error_cnt++;
+			}
+
+			/* Abort/ Discard Reception */
+			HAL_UART_AbortReceive_IT(huart);
 
 			/* De-init and re-init again */
 			HAL_UART_DeInit(huart);
@@ -449,6 +543,13 @@ void uart_tx_timeout_check(void)
 			}
 		}
 	}
+}
+
+__weak void uart_data_rx_from_isr(uint8_t data)
+{
+  /* NOTE: This function should not be modified, when data from isr is needed,
+		   the function uart_data_rx_from_isr could be implemented in the application file
+   */
 }
 
 /* USER CODE END 1 */
